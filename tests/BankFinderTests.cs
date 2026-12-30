@@ -121,22 +121,116 @@ public class BankFinderTests : TrashBarrelsTestBase
         Assert.Null(OnlyBank().Spot);
     }
 
-    [Fact]
-    public void ABankWithNoGoodTileNearItsDoor_IsLeftOut()
+    /// <summary>
+    /// An alley at the south door, two tiles wide and longer than the search goes: a barrel would leave a way of one tile
+    /// anywhere in it.
+    /// </summary>
+    private static void BuildAlley()
     {
-        BuildBank();
-
-        // An alley two tiles wide, longer than the search goes: a barrel would leave a way of one tile anywhere in it.
         for (var y = 1; y <= 16; y++)
         {
             PutDown(new Static(TestTiles.Wall), new Point3D(_door.X - 1, _door.Y + y, 0));
             PutDown(new Static(TestTiles.Wall), new Point3D(_door.X + 2, _door.Y + y, 0));
         }
+    }
+
+    [Fact]
+    public void ABankWithNoGoodTileNearItsDoor_IsLeftOut()
+    {
+        BuildBank();
+        BuildAlley();
 
         var bank = OnlyBank();
 
         Assert.Null(bank.Spot);
         Assert.Contains("no good tile", bank.Reason);
+    }
+
+    private const int BankSign = 0xC0B;
+    private const int TheatreSign = 0xC0D;
+    private static readonly Point3D _bySouthDoor = new(1602, 1605, 0);
+
+    /// <summary>A bank with a second door, in the north wall, and its banker close to that one.</summary>
+    private static void BuildBankWithTwoDoors()
+    {
+        BuildBank();
+        var north = new Point3D(_bank.X, _bank.Y - 4, 0);
+
+        foreach (var item in World.Items.Values.Where(i => i.Location == north && i.ItemID == TestTiles.Wall).ToList())
+        {
+            item.Delete();
+        }
+
+        World.Mobiles.Values.OfType<Banker>().Single(b => b.Location == _bank).Location = new Point3D(_bank.X, _bank.Y - 2, 0);
+    }
+
+    private static void AssertSide(bool south, bool bySign)
+    {
+        var bank = OnlyBank();
+        var spot = Assert.NotNull(bank.Spot);
+
+        // North of the bank the building would hide a barrel, so there it goes round the corner.
+        var northDoor = new Point3D(_bank.X, _bank.Y - 4, 0);
+        Assert.True(
+            south == SpotRules.Distance(spot, _door) < SpotRules.Distance(spot, northDoor),
+            $"{spot} is at the wrong door"
+        );
+        Assert.Equal(bySign, bank.BySign);
+        Assert.Null(new SpotRules(Map.Trammel).WhyNot(spot));
+    }
+
+    [Fact]
+    public void WithoutASign_TheNearestDoorIsTheWayOut()
+    {
+        BuildBankWithTwoDoors();
+
+        AssertSide(south: false, bySign: false);
+    }
+
+    [Theory]
+    [InlineData(BankSign)]
+    [InlineData(BankSign + 1)]
+    public void OfTwoDoors_TheOneWithTheBankSignComesFirst(int sign)
+    {
+        BuildBankWithTwoDoors();
+        PutDown(new Static(sign), _bySouthDoor);
+
+        AssertSide(south: true, bySign: true);
+
+        Assert.Equal(1, Command.PlaceFound(BankFinder.Find(Map.Trammel), Map.Trammel));
+        Assert.True(OnlyBank().HasBarrel);
+    }
+
+    [Fact]
+    public void ASignThatIsPartOfTheMap_CountsToo()
+    {
+        BuildBankWithTwoDoors();
+        using var terrain = TestTerrain.Scope();
+        TestTerrain.AddStatic(_bySouthDoor.X, _bySouthDoor.Y, BankSign, 0);
+
+        AssertSide(south: true, bySign: true);
+    }
+
+    [Theory]
+    [InlineData(TheatreSign, 0, 0)] // another kind of shop
+    [InlineData(BankSign, 0, 20)]   // no door near it
+    [InlineData(BankSign, 0, -10)]  // by the nearest door
+    public void OtherSigns_ChangeNothing(int sign, int dx, int dy)
+    {
+        BuildBankWithTwoDoors();
+        PutDown(new Static(sign), new Point3D(_bySouthDoor.X + dx, _bySouthDoor.Y + dy, 0));
+
+        AssertSide(south: false, bySign: false);
+    }
+
+    [Fact]
+    public void ASignWhereNoSpotPasses_LeavesTheNearestDoor()
+    {
+        BuildBankWithTwoDoors();
+        PutDown(new Static(BankSign), _bySouthDoor);
+        BuildAlley();
+
+        AssertSide(south: false, bySign: false);
     }
 
     [Fact]

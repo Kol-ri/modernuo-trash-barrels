@@ -181,7 +181,8 @@ public static class TrashBarrels
             if (bank.Spot != null)
             {
                 spots++;
-                from.SendMessage($"{bank.Name}: {bank.Spot.Value}, {bank.Steps} steps from the way out.");
+                var door = bank.BySign ? "door with the bank sign" : "way out";
+                from.SendMessage($"{bank.Name}: {bank.Spot.Value}, {bank.Steps} steps from the {door}.");
             }
             else if (bank.HasBarrel)
             {

@@ -4,7 +4,8 @@
 //  [TrashBarrels find <facet>: the banks of any map, and a spot for a barrel at each.
 //
 //  1. The bankers and minters in the world now. Those close together are one bank.
-//  2. From them, on foot, to the nearest place under the open sky: the way out of the bank.
+//  2. From them, on foot, to the nearest place under the open sky: the way out of the bank. If there
+//     is a bank sign by another door, that door comes first.
 //  3. From there, on foot and staying outside, the best tile that passes every rule in SpotRules.
 //
 //  A bank with a public trash barrel close by is skipped. A bank with no good tile is left out.
@@ -25,7 +26,10 @@ namespace Server.TrashBarrels;
 /// </summary>
 /// <param name="Steps">How many steps the spot is from the way out of the bank.</param>
 /// <param name="HasBarrel">Whether there is none because the bank has a barrel already.</param>
-public sealed record FoundBank(string Name, Point3D Banker, Point3D? Spot, int Steps, bool HasBarrel, string Reason);
+/// <param name="BySign">Whether a bank sign led to another way out than the nearest one.</param>
+public sealed record FoundBank(
+    string Name, Point3D Banker, Point3D? Spot, int Steps, bool HasBarrel, string Reason, bool BySign = false
+);
 
 internal sealed class BankFinder
 {
@@ -54,6 +58,17 @@ internal sealed class BankFinder
 
     private const int EyeHeight = 14;
 
+    // SignType.Bank, facing north and west
+    private const int BankSignNorth = 0xC0B;
+    private const int BankSignWest = 0xC0C;
+
+    // A sign belongs to a door this close to it, and hangs no higher or lower than this.
+    private const int SignRange = 8;
+    private const int SignHeight = 30;
+
+    // Tiles outside this close to each other are the same way out.
+    private const int SameDoor = 2;
+
     private readonly Map _map;
     private readonly SpotRules _rules;
     private readonly Dictionary<Point3D, bool> _covered = [];
@@ -80,10 +95,11 @@ internal sealed class BankFinder
 
         var finder = new BankFinder(map);
         var found = new List<FoundBank>();
+        var everyBanker = Bankers(map);
 
-        foreach (var bankers in Group(Bankers(map)))
+        foreach (var bankers in Group(everyBanker))
         {
-            var bank = finder.Look(bankers, barrels, earlier ?? []);
+            var bank = finder.Look(bankers, everyBanker, barrels, earlier ?? []);
             found.Add(bank);
 
             if (bank.Spot != null)
@@ -154,7 +170,9 @@ internal sealed class BankFinder
         return groups;
     }
 
-    private FoundBank Look(List<Point3D> bankers, List<Point3D> barrels, List<FoundBank> earlier)
+    private FoundBank Look(
+        List<Point3D> bankers, List<Point3D> everyBanker, List<Point3D> barrels, List<FoundBank> earlier
+    )
     {
         var name = NameOf(bankers[0]);
 
@@ -175,15 +193,17 @@ internal sealed class BankFinder
         }
 
         // From the bankers, not from the way out: the bank may have a second door, with the barrel there.
-        foreach (var p in Walk(starts, stepsOut + NearSteps, _ => true).Keys)
+        if (TryFindBarrel(Walk(starts, stepsOut + NearSteps, _ => true), barrels, out var near))
         {
-            foreach (var barrel in barrels)
-            {
-                if (SpotRules.Distance(p, barrel) <= 1 && System.Math.Abs(p.Z - barrel.Z) < EyeHeight)
-                {
-                    return HasOne(barrel);
-                }
-            }
+            return HasOne(near);
+        }
+
+        var hasSign = TryFindWayOutBySign(starts, wayOut, bankers, everyBanker, out var signed);
+
+        // The door with the sign can be further from the bankers than the walk above went.
+        if (hasSign && TryFindBarrel(Walk([signed], NearSteps, p => !IsCovered(p)), barrels, out near))
+        {
+            return HasOne(near);
         }
 
         foreach (var bank in earlier)
@@ -195,6 +215,39 @@ internal sealed class BankFinder
             }
         }
 
+        if (hasSign && TryPick(signed, out var spot, out var steps))
+        {
+            return new FoundBank(name, bankers[0], spot, steps, false, null, true);
+        }
+
+        return TryPick(wayOut, out spot, out steps)
+            ? new FoundBank(name, bankers[0], spot, steps, false, null)
+            : new FoundBank(name, bankers[0], null, 0, false, $"no good tile near the way out at {wayOut}");
+
+        FoundBank HasOne(Point3D barrel) => new(name, bankers[0], null, 0, true, $"there is a trash barrel at {barrel}");
+    }
+
+    private static bool TryFindBarrel(Dictionary<Point3D, int> tiles, List<Point3D> barrels, out Point3D found)
+    {
+        foreach (var p in tiles.Keys)
+        {
+            foreach (var barrel in barrels)
+            {
+                if (SpotRules.Distance(p, barrel) <= 1 && System.Math.Abs(p.Z - barrel.Z) < EyeHeight)
+                {
+                    found = barrel;
+                    return true;
+                }
+            }
+        }
+
+        found = default;
+        return false;
+    }
+
+    /// <summary>The best tile near a way out that passes every rule.</summary>
+    private bool TryPick(Point3D wayOut, out Point3D spot, out int stepsAway)
+    {
         var outside = Walk([wayOut], MaxSteps, p => !IsCovered(p));
         var eaves = new Dictionary<Point3D, int>();
         var candidates = new List<(int Score, int Steps, Point3D At)>();
@@ -233,13 +286,206 @@ internal sealed class BankFinder
         {
             if (_rules.WhyNot(at) == null)
             {
-                return new FoundBank(name, bankers[0], at, steps, false, null);
+                spot = at;
+                stepsAway = steps;
+                return true;
             }
         }
 
-        return new FoundBank(name, bankers[0], null, 0, false, $"no good tile near the way out at {wayOut}");
+        spot = default;
+        stepsAway = 0;
+        return false;
+    }
 
-        FoundBank HasOne(Point3D barrel) => new(name, bankers[0], null, 0, true, $"there is a trash barrel at {barrel}");
+    /// <summary>
+    /// The way out with a bank sign by it, if that is another door than <paramref name="nearest"/>. The sign is only a hint:
+    /// where the barrel goes still depends on the rules.
+    /// </summary>
+    private bool TryFindWayOutBySign(
+        List<Point3D> starts, Point3D nearest, List<Point3D> bankers, List<Point3D> everyBanker, out Point3D wayOut
+    )
+    {
+        wayOut = nearest;
+        var ways = WaysOut(starts);
+        var signs = BankSigns(ways);
+
+        // Another bank's sign
+        signs.RemoveAll(s => Nearest(s, everyBanker) < Nearest(s, bankers));
+
+        var best = SignRange + 1;
+
+        foreach (var sign in signs)
+        {
+            foreach (var way in ways)
+            {
+                var distance = SpotRules.Distance(way, sign);
+
+                if (distance < best && System.Math.Abs(way.Z - sign.Z) < SignHeight)
+                {
+                    best = distance;
+                    wayOut = way;
+                }
+            }
+        }
+
+        if (best > SignRange)
+        {
+            return false;
+        }
+
+        // The whole door, in order of steps from the banker
+        var door = new List<Point3D> { wayOut };
+
+        for (var i = 0; i < door.Count; i++)
+        {
+            foreach (var way in ways)
+            {
+                if (SpotRules.Distance(way, door[i]) <= SameDoor && !door.Contains(way))
+                {
+                    door.Add(way);
+                }
+            }
+        }
+
+        wayOut = ways.Find(door.Contains);
+        return !door.Exists(p => SpotRules.Distance(p, nearest) <= SameDoor);
+    }
+
+    private static int Nearest(Point3D p, List<Point3D> others)
+    {
+        var nearest = int.MaxValue;
+
+        foreach (var other in others)
+        {
+            nearest = System.Math.Min(nearest, SpotRules.Distance(p, other));
+        }
+
+        return nearest;
+    }
+
+    /// <summary>
+    /// The first tiles in the open at every door, the nearest first. It never walks on from there or along the eaves, so it
+    /// doesn't get into other buildings.
+    /// </summary>
+    private List<Point3D> WaysOut(List<Point3D> starts)
+    {
+        var ways = new List<Point3D>();
+        var open = new HashSet<Point3D>();
+        var seen = new HashSet<Point3D>(starts);
+        var queue = new Queue<(Point3D At, int Steps)>();
+
+        foreach (var start in starts)
+        {
+            queue.Enqueue((start, 0));
+        }
+
+        while (queue.TryDequeue(out var next))
+        {
+            if (IsOpen(next.At))
+            {
+                ways.Add(next.At);
+                continue;
+            }
+
+            var inside = new List<Point3D>();
+            var atTheDoor = false;
+
+            for (var d = 0; next.Steps < MaxStepsOut && d < 8; d++)
+            {
+                if (!_rules.Step(next.At, (Direction)d, out var to) || IsLocked(to) || seen.Contains(to))
+                {
+                    continue;
+                }
+
+                if (IsOpen(to))
+                {
+                    atTheDoor = true;
+                    seen.Add(to);
+                    ways.Add(to);
+                }
+                else
+                {
+                    inside.Add(to);
+                }
+            }
+
+            foreach (var to in inside)
+            {
+                if ((!atTheDoor || next.Steps == 0) && seen.Add(to))
+                {
+                    queue.Enqueue((to, next.Steps + 1));
+                }
+            }
+        }
+
+        return ways;
+
+        bool IsOpen(Point3D p)
+        {
+            if (IsCovered(p) || _courtyards.Contains(p))
+            {
+                return false;
+            }
+
+            if (open.Contains(p))
+            {
+                return true;
+            }
+
+            var ground = Walk([p], int.MaxValue, q => !IsCovered(q), OpenGround);
+            (ground.Count >= OpenGround ? open : _courtyards).UnionWith(ground.Keys);
+            return open.Contains(p);
+        }
+    }
+
+    /// <summary>The bank signs around these tiles: items in the world, and those that are part of the map.</summary>
+    private List<Point3D> BankSigns(List<Point3D> around)
+    {
+        var signs = new List<Point3D>();
+
+        if (around.Count == 0)
+        {
+            return signs;
+        }
+
+        int left = int.MaxValue, top = int.MaxValue, right = 0, bottom = 0;
+
+        foreach (var p in around)
+        {
+            left = System.Math.Min(left, p.X);
+            top = System.Math.Min(top, p.Y);
+            right = System.Math.Max(right, p.X);
+            bottom = System.Math.Max(bottom, p.Y);
+        }
+
+        left = System.Math.Max(left - SignRange, 0);
+        top = System.Math.Max(top - SignRange, 0);
+        right = System.Math.Min(right + SignRange, _map.Width - 1);
+        bottom = System.Math.Min(bottom + SignRange, _map.Height - 1);
+
+        foreach (var item in _map.GetItemsInBounds(new Rectangle2D(left, top, right - left + 1, bottom - top + 1)))
+        {
+            if (item.Visible && item.ItemID is BankSignNorth or BankSignWest)
+            {
+                signs.Add(item.Location);
+            }
+        }
+
+        for (var x = left; x <= right; x++)
+        {
+            for (var y = top; y <= bottom; y++)
+            {
+                foreach (var tile in _map.Tiles.GetStaticTiles(x, y))
+                {
+                    if (tile.ID is BankSignNorth or BankSignWest)
+                    {
+                        signs.Add(new Point3D(x, y, tile.Z));
+                    }
+                }
+            }
+        }
+
+        return signs;
     }
 
     /// <summary>

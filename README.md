@@ -89,7 +89,7 @@ How it chooses:
    on the ordinary maps `find` only fills gaps. There, run `[TrashBarrels confirm` first.
 3. **The way out.** It walks from the banker, or from the customers' side of the counter, to the nearest place under the open
    sky. Closed doors are no obstacle, locked ones are. A courtyard, a balcony or a hall without a roof doesn't count as
-   outside.
+   outside. If a bank has more than one door, the one with a bank sign by it comes first.
 4. **The spot.** From there it walks on, 3 to 12 steps, and keeps to the outside or right under the eaves. A tile must pass the
    same rules as the 26 spots: room for the barrel, not beside a door or teleporter, not on stairs, nothing else on the tile,
    no house, and no way past it that becomes one tile wide. Of the tiles that pass it prefers one close to the door, with a
