@@ -1,0 +1,14 @@
+{
+  "version": 0,
+  "type": "Server.Items.PublicTrashBarrel",
+  "properties": [
+    {
+      "name": "Spot",
+      "type": "string",
+      "rule": "PrimitiveTypeMigrationRule",
+      "ruleArguments": [
+        ""
+      ]
+    }
+  ]
+}

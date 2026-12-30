@@ -1,0 +1,19 @@
+# Build output
+bin/
+obj/
+*.dll
+*.pdb
+TestResults/
+
+# World saves and logs
+Saves/
+Backups/
+Archives/
+Logs/
+*.log
+
+# Editors
+.vs/
+.vscode/
+.idea/
+*.user
