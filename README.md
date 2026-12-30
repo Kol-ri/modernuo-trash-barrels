@@ -1,7 +1,7 @@
 # Trash barrels for ModernUO
 
 Public trash barrels beside the banks, as on the official shards. One command, `[TrashBarrels`, puts 26 of them in the world
-and takes them out again.
+and takes them out again. On any other map, a custom one included, it can [find the banks by itself](#finding-the-banks-of-any-map).
 
 The trash barrel players place in their houses ("I wish to place a trash barrel") is ModernUO's own. This module doesn't
 change it: it adds a separate barrel for the towns, where ModernUO has none. It changes none of ModernUO's own code.
@@ -22,8 +22,8 @@ Staff can put one anywhere with `[add PublicTrashBarrel`.
 
 - ModernUO. It was tested on a clean copy of commit `ad44b97a5`: installed as below, with ModernUO's own decoration and
   spawners in the world.
-- The client's usual maps. On a map you have changed, look at the "blocked" lines of the report, and at the places
-  themselves.
+- The client's usual maps, for the 26 spots. On a map you have changed, look at the "blocked" lines of the report, and at
+  the places themselves, or let the command [find the banks](#finding-the-banks-of-any-map).
 
 ## Install
 
@@ -60,7 +60,9 @@ For administrators:
 |---|---|
 | `[TrashBarrels` | Only reports: per facet, how many barrels are planned, present, missing and blocked, and why a spot is blocked |
 | `[TrashBarrels confirm` | Places what is missing. Running it again adds nothing |
-| `[TrashBarrels remove` | Removes the barrels the command placed, on every facet, with anything still in them |
+| `[TrashBarrels remove` | Removes the barrels the command placed, on every facet, with anything still in them. Also those `find` placed |
+| `[TrashBarrels find <facet>` | Only reports: the banks on that facet, and a spot for a barrel at each, or why there is none |
+| `[TrashBarrels find <facet> confirm` | Places those barrels |
 
 - Type `[save` afterwards.
 - The command knows its own barrels, also after a restart, and also when you have moved one. One you deleted comes back with
@@ -68,6 +70,41 @@ For administrators:
 - A barrel you added by hand is never counted or removed.
 - A spot is blocked if another trash barrel, a spawner or a teleporter is on the tile, a house covers it, or there is no
   room. A blocked spot is skipped.
+
+## Finding the banks of any map
+
+`[TrashBarrels find Felucca` looks for the banks itself, so it works on every facet the server has, also on a custom map. The
+setting `trashBarrels.facets` doesn't matter to it.
+
+**Look at each spot before you `[save`.** The command knows walls, doors and roofs, but not what a place looks like or what
+you use it for. `[go <x> <y> <z>` takes you to a spot from the report once you are on that facet. Delete a barrel you don't
+like, and put one where you want it with `[add PublicTrashBarrel`: the bank then counts as having one.
+
+How it chooses:
+
+1. **The banks.** It takes the bankers and minters who are in the world at that moment, so load the spawners first. Bankers
+   within 16 tiles of each other are one bank. Bankers in a player's house or a travelling camp, and gypsy bankers, don't
+   count.
+2. **Banks that have a barrel** close by are skipped, also if you added it by hand. So a second `confirm` adds nothing, and
+   on the ordinary maps `find` only fills gaps. There, run `[TrashBarrels confirm` first.
+3. **The way out.** It walks from the banker, or from the customers' side of the counter, to the nearest place under the open
+   sky. Closed doors are no obstacle, locked ones are. A courtyard, a balcony or a hall without a roof doesn't count as
+   outside.
+4. **The spot.** From there it walks on, 3 to 12 steps, and keeps to the outside or right under the eaves. A tile must pass the
+   same rules as the 26 spots: room for the barrel, not beside a door or teleporter, not on stairs, nothing else on the tile,
+   no house, and no way past it that becomes one tile wide. Of the tiles that pass it prefers one close to the door, with a
+   wall behind it, where no building hides it from view.
+
+If no tile passes, the bank is left out, and the report says why. This also happens to a banker who is walled in on all sides.
+
+- Bankers walk about, and the best tile can change with them. `confirm` places the spots the last report gave, as long as they
+  are still good.
+- The server stands still while it searches: less than a second the first time, about a tenth of a second after that.
+- These barrels keep an id of their own, such as `found:Felucca:1000,2000,0`. They never count as one of the 26 planned spots:
+  the ordinary report gives their number in a line of its own.
+
+Tried on the 26 banks below as if they had no barrel, it finds a spot at 25. The one it leaves out is the south bank in Ver Lor
+Reg, where the bankers are walled in.
 
 ## Settings
 
@@ -90,7 +127,8 @@ the `settings` that are already there, and restart the server:
 
 - The delay applies to every public barrel, those added by hand included. The countdown starts again after a restart if
   something is inside.
-- Only these five facets have spots. Any other name gives one warning in the log and is skipped.
+- Only these five facets have spots. Any other name gives one warning in the log and is skipped. For other facets, use
+  [`find`](#finding-the-banks-of-any-map).
 - Taking a facet out of the list doesn't remove what is already there. `[TrashBarrels remove` does, on every facet; then
   `confirm` places the rest again.
 
@@ -140,8 +178,8 @@ Royal City stays without bankers if you load the spawners with the button in `[a
 
 Left out:
 
-- **Felucca** is not included: no spots were checked there. Put barrels there by hand with `[add PublicTrashBarrel`. They
-  work the same, but the command doesn't count or remove them.
+- **Felucca** is not in the list: no spots were checked there. `[TrashBarrels find Felucca` finds its banks and proposes a
+  spot at each: see [Finding the banks of any map](#finding-the-banks-of-any-map).
 - **Old Haven** (Trammel): on the maps of a current client its bank is a ruin. ModernUO puts bankers there only before
   Stygian Abyss.
 - **Gypsy wagons and travelling bankers' camps** (Ilshenar): no bank building.
@@ -165,8 +203,9 @@ Then:
 dotnet test Projects/UOContent.Tests/UOContent.Tests.csproj "-p:SolutionDir=$PWD/" --filter "FullyQualifiedName~TrashBarrel"
 ```
 
-One test checks every spot on the client's maps. It finds the client files through the server's own `modernuo.json`, or in
-the folder named by the environment variable `MODERNUO_CLIENT_FILES`, and is skipped without them.
+One test checks every spot on the client's maps, by the same rules `find` uses. It finds the client files through the
+server's own `modernuo.json`, or in the folder named by the environment variable `MODERNUO_CLIENT_FILES`, and is skipped
+without them.
 
 ## Removing it
 
