@@ -1,6 +1,6 @@
 # Changelog
 
-## v1.1.0 (Unreleased)
+## v1.1.0 (2026-12-30)
 
 - `[TrashBarrels find <facet>`: finds the banks of any facet by their bankers, custom maps included, and proposes a spot for a
   barrel at each. `[TrashBarrels find <facet> confirm` places them. A bank with a barrel close by is skipped, and one without a
