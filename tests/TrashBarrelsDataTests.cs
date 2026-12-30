@@ -5,7 +5,6 @@ using System.Linq;
 using System.Text.Json;
 using Server.Engines.Spawners;
 using Server.Json;
-using Server.Movement;
 using Server.TrashBarrels;
 using Xunit;
 using Command = Server.TrashBarrels.TrashBarrels;
@@ -72,88 +71,14 @@ public class TrashBarrelsDataTests
         Skip.If(folders.Count == 0, $"No client files: set {ClientFilesVariable} to their folder");
 
         using var client = new ClientMaps(folders);
-        var walker = new Mobile { Player = true, Body = 0x190 };
 
-        try
-        {
-            foreach (var spot in _spots)
-            {
-                var map = client.Get(spot.Facet);
-                var where = $"{spot.Id} at {spot.Location}";
+        var bad = _spots.Select(s => (s.Id, s.Location, Reason: new SpotRules(client.Get(s.Facet)).WhyNot(s.Location)))
+            .Where(s => s.Reason != null);
 
-                Assert.True(map.CanFit(spot.Location, 16, true), $"{where}: no room, or no ground at that height");
-
-                for (var dx = -1; dx <= 1; dx++)
-                {
-                    for (var dy = -1; dy <= 1; dy++)
-                    {
-                        foreach (var tile in map.Tiles.GetStaticTiles(spot.Location.X + dx, spot.Location.Y + dy))
-                        {
-                            var data = TileData.ItemTable[tile.ID];
-                            Assert.False(data.Door, $"{where}: beside a door");
-                            Assert.False(dx == 0 && dy == 0 && data.Bridge, $"{where}: on stairs");
-                        }
-                    }
-                }
-
-                AssertLeavesTheWayOpen(walker, map, spot.Location, where);
-            }
-        }
-        finally
-        {
-            walker.Delete();
-        }
+        Assert.Empty(bad);
     }
 
-    /// <summary>
-    /// All the tiles around the barrel that one can walk to must still connect, by straight steps close by. And where a way
-    /// passes it there must be nothing beside the barrel, or room for two.
-    /// </summary>
-    private static void AssertLeavesTheWayOpen(Mobile walker, Map map, Point3D spot, string where)
-    {
-        var around = new List<Point3D>();
-
-        for (var d = 0; d < 8; d++)
-        {
-            if (Step(walker, map, spot, (Direction)d, out var next))
-            {
-                around.Add(next);
-
-                Assert.False(
-                    d % 2 == 0 && !Step(walker, map, next, (Direction)d, out _),
-                    $"{where}: leaves a way only one tile wide"
-                );
-            }
-        }
-
-        Assert.NotEmpty(around);
-        var reached = new HashSet<Point3D> { around[0] };
-        var queue = new Queue<Point3D>(reached);
-
-        while (queue.TryDequeue(out var at))
-        {
-            for (var d = 0; d < 8; d += 2)
-            {
-                if (Step(walker, map, at, (Direction)d, out var next) && Distance(next, spot) is > 0 and <= 2 && reached.Add(next))
-                {
-                    queue.Enqueue(next);
-                }
-            }
-        }
-
-        Assert.True(around.All(reached.Contains), $"{where}: cuts a way off");
-    }
-
-    private static bool Step(Mobile walker, Map map, Point3D from, Direction d, out Point3D to)
-    {
-        int x = from.X, y = from.Y;
-        Movement.Movement.Offset(d, ref x, ref y);
-        var ok = Movement.Movement.Impl.CheckMovement(walker, map, from, d, out var z);
-        to = new Point3D(x, y, z);
-        return ok;
-    }
-
-    private static int Distance(Point3D a, Point3D b) => Math.Max(Math.Abs(a.X - b.X), Math.Abs(a.Y - b.Y));
+    private static int Distance(Point3D a, Point3D b) => SpotRules.Distance(a, b);
 
     /// <summary>
     /// The folder in the environment variable or, without it, those of the server this was built in (dataDirectories in its
